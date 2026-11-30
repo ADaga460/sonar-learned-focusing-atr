@@ -1,0 +1,11 @@
+# Install PyTorch separately so it matches the GPU. On the lab machine (E5-EE-VUM-G6, TITAN Xp, sm_61)
+# the default CUDA 13 wheels do not support the card; use the CUDA 12.6 index:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126
+numpy
+scipy
+h5py
+opencv-python
+pandas
+matplotlib
+scikit-learn
+tensorboard
