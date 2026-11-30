@@ -34,6 +34,7 @@ src/data/     dataset loading and splits
 scripts/      entry points (prepare data, train, evaluate)
 configs/      experiment settings
 docs/         notes (prior code review, references)
+reference/    Trung Hoang's original code, unmodified (see reference/trung-hoang/README.md)
 data/         local data, not tracked (see data/README.md)
 experiments/  run outputs, not tracked
 ```
