@@ -39,6 +39,24 @@ data/         local data, not tracked (see data/README.md)
 experiments/  run outputs, not tracked
 ```
 
+## Run the 2D baseline
+
+`scripts/train_2d.py` trains a 2D classifier (ResNet-18, ImageNet weights) on Trung's PNGs directly,
+with 5-fold stratified cross-validation. Each fold picks its checkpoint on a validation slice of the
+training folds and scores the held-out fold once. Labels come from the class folders, and the
+along-track / cross-track images are never swapped.
+
+```bash
+DATA="$HOME/Dataset/Second Stage/Dataset 80-20 Jointly Train/80 pct - 184 samples"
+python scripts/train_2d.py --data-root "$DATA" --dry-run          # check the data loads
+python scripts/train_2d.py --data-root "$DATA" --views at,ct      # one run (~minutes on a TITAN Xp)
+bash scripts/run_baselines.sh "$DATA"                             # at / ct / at,ct / slices
+```
+
+`--views` picks the input channels: `at` and `ct` are the MIPs, `slices` stacks the 20 depth slices as
+channels. Augmentation respects the geometry: MIPs get only left-right flips (their vertical axis is
+depth); slices also get 90-degree rotations. Results land in `experiments/<run>/results.json`.
+
 ## Setup (lab GPU machine E5-EE-VUM-G6)
 
 ```bash
