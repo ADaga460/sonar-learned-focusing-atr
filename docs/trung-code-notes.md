@@ -41,3 +41,22 @@ floor, so the paper's numbers likely came from an unreleased version.
 
 Fixes in `scripts/train_2d.py`: duplicates grouped into the same fold (StratifiedGroupKFold, also for the
 validation slice), 98x98 center crop before resizing, optional `--norm per-image` to remove brightness.
+
+## Baseline after fixes (Dec 4, 2026)
+
+ResNet-18 (ImageNet weights), 5-fold StratifiedGroupKFold with copies grouped, 98x98 center crop, CPU run
+(G6 GPU unavailable: driver/library mismatch pending reboot). 114 distinct targets out of 184 (70 copies).
+Balanced accuracy, mean ± std over folds:
+
+| Input | Brightness kept | Brightness removed (`--norm per-image`) |
+| --- | --- | --- |
+| Along-track MIP | 0.947 ± 0.053 | 0.971 ± 0.043 |
+| Cross-track MIP | 0.966 ± 0.055 | 0.950 ± 0.046 |
+| Both MIPs | 0.924 ± 0.077 | not run |
+| 20 depth slices | not run | not run |
+
+- Grouping duplicates dropped along-track from 1.000 to ~0.95: the first run was inflated.
+- Removing brightness changes results by ~2 points either way: the model is not relying on brightness.
+- Steel_Alu recall is ~100%; nearly all errors are Munition vs. Shotput.
+- Differences between inputs are within one standard deviation; ~23 distinct targets per test fold cannot separate them.
+- Test metrics still count copies of a target separately; scoring each distinct target once is a pending refinement.
