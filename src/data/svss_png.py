@@ -50,10 +50,21 @@ def find_targets(root: str) -> list[Target]:
     return targets
 
 
-def _read_gray(path: str, size: int) -> np.ndarray:
+def _read_gray(path: str, size: int, crop: int = 0) -> np.ndarray:
+    """Read as grayscale, optionally center-crop to crop x crop, then resize to size x size.
+
+    Cropping first matters: the exported PNGs differ in size by class (107x99 vs 108x103),
+    so resizing the whole image would let the classifier read the class off the aspect ratio.
+    """
     img = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
     if img is None:
         raise OSError(f"could not read image: {path}")
+    if crop:
+        h, w = img.shape
+        if h < crop or w < crop:
+            raise ValueError(f"{path} is {h}x{w}, smaller than crop {crop}")
+        top, left = (h - crop) // 2, (w - crop) // 2
+        img = img[top:top + crop, left:left + crop]
     img = cv2.resize(img, (size, size), interpolation=cv2.INTER_AREA)
     return img.astype(np.float32) / 255.0
 
@@ -65,19 +76,19 @@ def _single_png(folder: str) -> str:
     return files[0]
 
 
-def load_target(t: Target, views: list[str], size: int, n_slices: int = 20) -> np.ndarray:
+def load_target(t: Target, views: list[str], size: int, n_slices: int = 20, crop: int = 0) -> np.ndarray:
     """Return a (channels, size, size) float array: one channel per MIP, n_slices for 'slices'."""
     chans = []
     for v in views:
         if v == "at":
-            chans.append(_read_gray(_single_png(os.path.join(t.folder, "AlongTrack")), size))
+            chans.append(_read_gray(_single_png(os.path.join(t.folder, "AlongTrack")), size, crop))
         elif v == "ct":
-            chans.append(_read_gray(_single_png(os.path.join(t.folder, "CrossTrack")), size))
+            chans.append(_read_gray(_single_png(os.path.join(t.folder, "CrossTrack")), size, crop))
         elif v == "slices":
             files = sorted(glob.glob(os.path.join(t.folder, "MultiSlices", "*.png")))
             if len(files) < n_slices:
                 raise ValueError(f"{t.tid}: expected {n_slices} slices, found {len(files)}")
-            chans.extend(_read_gray(f, size) for f in files[:n_slices])
+            chans.extend(_read_gray(f, size, crop) for f in files[:n_slices])
         else:
             raise ValueError(f"unknown view {v!r}; choose from {VIEWS}")
     return np.stack(chans, axis=0)
@@ -86,11 +97,13 @@ def load_target(t: Target, views: list[str], size: int, n_slices: int = 20) -> n
 class SVSSDataset(Dataset):
     """Images are loaded once into memory (230 targets is small)."""
 
-    def __init__(self, targets: list[Target], views: list[str], size: int = 128, augment: bool = False):
+    def __init__(self, targets: list[Target], views: list[str], size: int = 128, augment: bool = False,
+                 crop: int = 0, norm: str = "fixed"):
         self.targets = targets
         self.views = views
         self.augment = augment
-        self.x = np.stack([load_target(t, views, size) for t in targets])
+        self.norm = norm
+        self.x = np.stack([load_target(t, views, size, crop=crop) for t in targets])
         self.y = np.array([t.label for t in targets], dtype=np.int64)
         # Depth slices are horizontal planes, so 90-degree rotations and flips keep their
         # physics. MIPs have depth on the vertical axis: only a left-right flip is valid.
@@ -108,5 +121,32 @@ class SVSSDataset(Dataset):
                 x = np.rot90(x, k=np.random.randint(4), axes=(1, 2))
                 if np.random.rand() < 0.5:
                     x = x[:, ::-1, :]
-        x = (np.ascontiguousarray(x) - 0.5) / 0.25
+        x = np.ascontiguousarray(x)
+        if self.norm == "per-image":
+            # removes each channel's overall brightness and contrast, so only shape is left
+            x = (x - x.mean(axis=(1, 2), keepdims=True)) / (x.std(axis=(1, 2), keepdims=True) + 1e-6)
+        else:
+            x = (x - 0.5) / 0.25
         return torch.from_numpy(x), torch.tensor(self.y[i])
+
+
+def duplicate_groups(targets: list[Target], threshold: float = 0.99, size: int = 64) -> np.ndarray:
+    """Group targets whose along-track and cross-track MIPs are near-identical (pixel correlation
+    above `threshold`). Returns one group id per target; copies share an id, so grouped
+    cross-validation keeps every copy in the same fold."""
+    x = np.stack([load_target(t, ["at", "ct"], size).reshape(-1) for t in targets])
+    x = (x - x.mean(1, keepdims=True)) / (x.std(1, keepdims=True) + 1e-6)
+    corr = x @ x.T / x.shape[1]
+    parent = list(range(len(targets)))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for i, j in zip(*np.where(np.triu(corr, 1) > threshold)):
+        parent[root(i)] = root(j)
+    roots = [root(i) for i in range(len(targets))]
+    _, ids = np.unique(roots, return_inverse=True)
+    return ids

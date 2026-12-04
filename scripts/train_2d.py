@@ -22,11 +22,11 @@ import numpy as np
 import torch
 import torch.nn as nn
 from sklearn.metrics import balanced_accuracy_score, confusion_matrix
-from sklearn.model_selection import StratifiedKFold, train_test_split
+from sklearn.model_selection import StratifiedGroupKFold
 from torch.utils.data import DataLoader
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from src.data.svss_png import CLASSES, SVSSDataset, find_targets  # noqa: E402
+from src.data.svss_png import CLASSES, SVSSDataset, duplicate_groups, find_targets  # noqa: E402
 from src.models.cls2d import build_classifier  # noqa: E402
 
 
@@ -43,6 +43,12 @@ def parse_args():
     p.add_argument("--lr", type=float, default=3e-4)
     p.add_argument("--weight-decay", type=float, default=1e-4)
     p.add_argument("--size", type=int, default=128)
+    p.add_argument("--crop", type=int, default=98, help="center-crop to this many pixels before resizing (0 = off)")
+    p.add_argument("--norm", default="fixed", choices=["fixed", "per-image"],
+                   help="per-image removes each image's brightness and contrast")
+    p.add_argument("--no-group", action="store_true",
+                   help="do not keep duplicate targets in the same fold (reproduces the leaky setup)")
+    p.add_argument("--dup-threshold", type=float, default=0.99)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--out", default="experiments")
     p.add_argument("--name", default=None, help="run folder name (default: views_arch_seed)")
@@ -83,13 +89,16 @@ def metrics(y, p):
     }
 
 
-def run_fold(k, train_t, test_t, args, device):
-    labels = [t.label for t in train_t]
-    fit_t, val_t = train_test_split(train_t, test_size=args.val_frac, stratify=labels, random_state=args.seed + k)
+def run_fold(k, train_t, train_g, test_t, args, device):
+    # validation slice taken by group too, so a copy of a validation target is never trained on
+    inner = StratifiedGroupKFold(n_splits=max(2, round(1 / args.val_frac)), shuffle=True, random_state=args.seed + k)
+    fit_i, val_i = next(inner.split(np.zeros(len(train_t)), [t.label for t in train_t], train_g))
+    fit_t, val_t = [train_t[i] for i in fit_i], [train_t[i] for i in val_i]
     views = args.views.split(",")
-    fit_ds = SVSSDataset(fit_t, views, args.size, augment=True)
-    val_ds = SVSSDataset(val_t, views, args.size)
-    test_ds = SVSSDataset(test_t, views, args.size)
+    kw = dict(size=args.size, crop=args.crop, norm=args.norm)
+    fit_ds = SVSSDataset(fit_t, views, augment=True, **kw)
+    val_ds = SVSSDataset(val_t, views, **kw)
+    test_ds = SVSSDataset(test_t, views, **kw)
     fit_dl = DataLoader(fit_ds, batch_size=args.batch_size, shuffle=True, drop_last=len(fit_ds) > args.batch_size)
     val_dl = DataLoader(val_ds, batch_size=64)
     test_dl = DataLoader(test_ds, batch_size=64)
@@ -135,20 +144,27 @@ def main():
     print(f"{len(targets)} targets {counts} | views={args.views} arch={args.arch} device={device}")
     if device == "cuda":
         print("GPU:", torch.cuda.get_device_name(0))
+    groups = np.arange(len(targets)) if args.no_group else duplicate_groups(targets, args.dup_threshold)
+    n_dup = len(targets) - len(np.unique(groups))
+    print(f"{len(np.unique(groups))} distinct targets after grouping near-identical copies "
+          f"({n_dup} copies; grouping {'OFF' if args.no_group else 'on'}) | crop={args.crop} norm={args.norm}")
     if args.dry_run:
-        x = SVSSDataset(targets[:3], args.views.split(","), args.size).x
+        x = SVSSDataset(targets[:3], args.views.split(","), args.size, crop=args.crop).x
         print("input shape per target:", x.shape[1:])
         return
 
-    name = args.name or f"{args.views.replace(',', '+')}_{args.arch}_seed{args.seed}"
+    tag = ("_leaky" if args.no_group else "") + ("_pernorm" if args.norm == "per-image" else "")
+    name = args.name or f"{args.views.replace(',', '+')}_{args.arch}{tag}_seed{args.seed}"
     out = os.path.join(args.out, name)
     os.makedirs(out, exist_ok=True)
 
-    skf = StratifiedKFold(n_splits=args.folds, shuffle=True, random_state=args.seed)
+    skf = StratifiedGroupKFold(n_splits=args.folds, shuffle=True, random_state=args.seed)
     labels = [t.label for t in targets]
     folds, all_preds, t0 = [], [], time.time()
-    for k, (tr, te) in enumerate(skf.split(np.zeros(len(targets)), labels)):
-        m, hist, preds = run_fold(k, [targets[i] for i in tr], [targets[i] for i in te], args, device)
+    with open(os.path.join(out, "groups.json"), "w") as f:
+        json.dump({t.tid: int(g) for t, g in zip(targets, groups)}, f, indent=1)
+    for k, (tr, te) in enumerate(skf.split(np.zeros(len(targets)), labels, groups)):
+        m, hist, preds = run_fold(k, [targets[i] for i in tr], groups[tr], [targets[i] for i in te], args, device)
         folds.append(m)
         all_preds += [dict(p, fold=k) for p in preds]
         with open(os.path.join(out, f"history_fold{k}.json"), "w") as f:
@@ -162,6 +178,8 @@ def main():
 
     summary = {
         "args": vars(args),
+        "n_targets": len(targets),
+        "n_distinct": int(len(np.unique(groups))),
         "accuracy": ms("accuracy"),
         "balanced_accuracy": ms("balanced_accuracy"),
         "recall": {c: ms("recall", c) for c in CLASSES},

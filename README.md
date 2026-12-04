@@ -46,11 +46,16 @@ with 5-fold stratified cross-validation. Each fold picks its checkpoint on a val
 training folds and scores the held-out fold once. Labels come from the class folders, and the
 along-track / cross-track images are never swapped.
 
+The 184-target set contains pixel-identical copies of targets under different IDs, and the PNG size
+differs by class (see `docs/trung-code-notes.md`). By default the script therefore keeps copies in the
+same fold and center-crops to 98x98 before resizing. `--norm per-image` also removes brightness;
+`--no-group` reproduces the leaky setup for comparison. `scripts/check_leakage.py` reruns the checks.
+
 ```bash
 DATA="$HOME/Dataset/Second Stage/Dataset 80-20 Jointly Train/80 pct - 184 samples"
 python scripts/train_2d.py --data-root "$DATA" --dry-run          # check the data loads
 python scripts/train_2d.py --data-root "$DATA" --views at,ct      # one run (~minutes on a TITAN Xp)
-bash scripts/run_baselines.sh "$DATA"                             # at / ct / at,ct / slices
+bash scripts/run_baselines.sh "$DATA"                             # at / ct / at,ct / slices, x2 norms
 ```
 
 `--views` picks the input channels: `at` and `ct` are the MIPs, `slices` stacks the 20 depth slices as

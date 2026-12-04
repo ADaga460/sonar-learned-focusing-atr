@@ -24,3 +24,20 @@ Two-stage hierarchy (GitHub: `3D-Hierarchical-Classification`):
 
 The `Results/` runs on the share used a clean 161/23 split from the 184 no-aug set and show no softmax
 floor, so the paper's numbers likely came from an unreleased version.
+
+## Dataset findings (Dec 4, 2026, `scripts/check_leakage.py` on `80 pct - 184 samples`, along-track MIPs)
+
+- **Duplicates:** 114 of 184 targets have a pixel-identical twin (correlation 1.000) under another ID,
+  e.g. Munition 14/55, 4/45, 13/54 (many pairs 41 IDs apart). Plain k-fold puts copies in both train and test.
+  If copies also span Trung's 80/20 split, his test set overlapped training; unverified until the
+  46-sample test folder is recovered.
+- **Size shortcut:** Munition PNGs are all 107x99; some Shotput and Steel_Alu PNGs are 108x103.
+- **Brightness differs by class:** mean intensity 73.8 (Munition), 66.7 (Shotput), 51.4 (Steel_Alu).
+  A classifier on size and brightness alone reaches 0.867 balanced accuracy (chance 0.333).
+  Physical or export artifact: open question for ARL.
+- **PNGs are stored in color** (possibly a colormap); the loader converts to grayscale.
+- First baseline before these fixes (plain 5-fold, whole-image resize): along-track 1.000, cross-track 0.982,
+  both 0.994, slices 0.910 balanced accuracy. Not valid: inflated by the duplicates and the size cue.
+
+Fixes in `scripts/train_2d.py`: duplicates grouped into the same fold (StratifiedGroupKFold, also for the
+validation slice), 98x98 center crop before resizing, optional `--norm per-image` to remove brightness.
