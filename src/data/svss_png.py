@@ -24,7 +24,8 @@ import torch
 from torch.utils.data import Dataset
 
 CLASSES = ("Munition", "Shotput", "Steel_Alu")
-VIEWS = ("at", "ct", "slices")
+VIEWS = ("at", "ct", "slices", "proj")
+PROJ_CHANNELS = ("max", "mean", "std", "peak_depth", "centroid_depth")
 
 
 @dataclass
@@ -76,19 +77,45 @@ def _single_png(folder: str) -> str:
     return files[0]
 
 
+def load_slices(t: Target, size: int, n_slices: int = 20, crop: int = 0) -> np.ndarray:
+    """The depth slices as a (n_slices, size, size) stack, shallowest first."""
+    files = sorted(glob.glob(os.path.join(t.folder, "MultiSlices", "*.png")))
+    if len(files) < n_slices:
+        raise ValueError(f"{t.tid}: expected {n_slices} slices, found {len(files)}")
+    return np.stack([_read_gray(f, size, crop) for f in files[:n_slices]])
+
+
+def depth_projections(stack: np.ndarray) -> np.ndarray:
+    """Collapse the depth axis of a (depth, H, W) stack into five plan-view maps (PROJ_CHANNELS).
+
+    max             brightest value down each column (a top-down MIP)
+    mean            average energy down each column
+    std             how much the energy varies with depth (ringing makes it vary)
+    peak_depth      depth of the brightest slice, 0 = shallowest, 1 = deepest
+    centroid_depth  energy-weighted mean depth: deeper where energy rings on below the target
+
+    A plain MIP keeps only `max`; the other four keep how energy is spread over depth, which is
+    where resonance shows up.
+    """
+    d = stack.shape[0]
+    z = np.linspace(0.0, 1.0, d, dtype=np.float32)[:, None, None]
+    total = stack.sum(0)
+    centroid = (stack * z).sum(0) / np.maximum(total, 1e-6)
+    peak = stack.argmax(0).astype(np.float32) / max(d - 1, 1)
+    return np.stack([stack.max(0), stack.mean(0), stack.std(0), peak, centroid]).astype(np.float32)
+
+
 def load_target(t: Target, views: list[str], size: int, n_slices: int = 20, crop: int = 0) -> np.ndarray:
-    """Return a (channels, size, size) float array: one channel per MIP, n_slices for 'slices'."""
+    """Return a (channels, size, size) float array: 1 per MIP, n_slices for 'slices', 5 for 'proj'."""
     chans = []
     for v in views:
         if v == "at":
             chans.append(_read_gray(_single_png(os.path.join(t.folder, "AlongTrack")), size, crop))
         elif v == "ct":
             chans.append(_read_gray(_single_png(os.path.join(t.folder, "CrossTrack")), size, crop))
-        elif v == "slices":
-            files = sorted(glob.glob(os.path.join(t.folder, "MultiSlices", "*.png")))
-            if len(files) < n_slices:
-                raise ValueError(f"{t.tid}: expected {n_slices} slices, found {len(files)}")
-            chans.extend(_read_gray(f, size, crop) for f in files[:n_slices])
+        elif v in ("slices", "proj"):
+            stack = load_slices(t, size, n_slices, crop)
+            chans.extend(stack if v == "slices" else depth_projections(stack))
         else:
             raise ValueError(f"unknown view {v!r}; choose from {VIEWS}")
     return np.stack(chans, axis=0)
@@ -105,9 +132,9 @@ class SVSSDataset(Dataset):
         self.norm = norm
         self.x = np.stack([load_target(t, views, size, crop=crop) for t in targets])
         self.y = np.array([t.label for t in targets], dtype=np.int64)
-        # Depth slices are horizontal planes, so 90-degree rotations and flips keep their
-        # physics. MIPs have depth on the vertical axis: only a left-right flip is valid.
-        self.rotate_ok = all(v == "slices" for v in views)
+        # Depth slices and their projections are horizontal planes, so 90-degree rotations and
+        # flips keep their physics. MIPs have depth on the vertical axis: only a left-right flip.
+        self.rotate_ok = all(v in ("slices", "proj") for v in views)
 
     def __len__(self):
         return len(self.targets)

@@ -59,7 +59,10 @@ bash scripts/run_baselines.sh "$DATA"                             # at / ct / at
 ```
 
 `--views` picks the input channels: `at` and `ct` are the MIPs, `slices` stacks the 20 depth slices as
-channels. Augmentation respects the geometry: MIPs get only left-right flips (their vertical axis is
+channels, and `proj` collapses the slices into five top-down maps (max, mean, std, peak depth, energy
+centroid depth) that keep how energy is spread over depth, where resonance shows up. Views combine, e.g.
+`--views at,ct,proj`. See `docs/figures/projection_explainer.png` (synthetic illustration) and run
+`scripts/visualize_projections.py` to render real targets. Augmentation respects the geometry: MIPs get only left-right flips (their vertical axis is
 depth); slices also get 90-degree rotations. Results land in `experiments/<run>/results.json`.
 
 ## Setup (lab GPU machine E5-EE-VUM-G6)

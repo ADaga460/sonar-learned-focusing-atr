@@ -33,7 +33,7 @@ from src.models.cls2d import build_classifier  # noqa: E402
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--data-root", required=True, help="folder holding Munition/, Shotput/, Steel_Alu/")
-    p.add_argument("--views", default="at,ct", help="comma list from at, ct, slices (slices = 20 channels)")
+    p.add_argument("--views", default="at,ct", help="comma list from at, ct, slices (20 channels), proj (5 depth-projection maps)")
     p.add_argument("--arch", default="resnet18", choices=["resnet18", "densenet121"])
     p.add_argument("--no-pretrained", action="store_true", help="train from scratch instead of ImageNet weights")
     p.add_argument("--folds", type=int, default=5)
@@ -91,7 +91,9 @@ def metrics(y, p):
 
 def run_fold(k, train_t, train_g, test_t, args, device):
     # validation slice taken by group too, so a copy of a validation target is never trained on
-    inner = StratifiedGroupKFold(n_splits=max(2, round(1 / args.val_frac)), shuffle=True, random_state=args.seed + k)
+    per_class = min(len({g for t, g in zip(train_t, train_g) if t.label == c}) for c in range(len(CLASSES)))
+    n_inner = max(2, min(round(1 / args.val_frac), per_class))
+    inner = StratifiedGroupKFold(n_splits=n_inner, shuffle=True, random_state=args.seed + k)
     fit_i, val_i = next(inner.split(np.zeros(len(train_t)), [t.label for t in train_t], train_g))
     fit_t, val_t = [train_t[i] for i in fit_i], [train_t[i] for i in val_i]
     views = args.views.split(",")
