@@ -65,6 +65,32 @@ centroid depth) that keep how energy is spread over depth, where resonance shows
 `scripts/visualize_projections.py` to render real targets. Augmentation respects the geometry: MIPs get only left-right flips (their vertical axis is
 depth); slices also get 90-degree rotations. Results land in `experiments/<run>/results.json`.
 
+## Resonant vs. non-resonant with an activation-map loss
+
+`scripts/train_cam.py` (plan from the Dec. 2026 meeting with Srijit). Data: Trung's `First Model` set,
+IDs 1-245 non-resonant and 246-475 resonant (slices only). Each target becomes a side view built from
+its 20 depth slices (depth runs down; `--side both` puts the two horizontal directions side by side).
+A box around the resonance region (target plus the ringing below it, found automatically or drawn by
+hand) becomes the ground-truth map; non-resonant targets get an empty map. A ResNet-18 predicts the
+class and a class activation map; loss = cross-entropy + lambda x map loss, where the map loss is a
+depth-weighted, rarity-balanced BCE computed per vertical strip (`--strips 8`) and averaged.
+`--strip-mode separate` runs each strip through the network on its own instead of cutting one map.
+
+```bash
+FM="$HOME/Dataset/Second Stage/First Model"
+python scripts/show_resonance_boxes.py --data-root "$FM" --n 12    # check the auto boxes first
+python scripts/train_cam.py --data-root "$FM" --dry-run           # counts, boxes found, duplicates
+python scripts/train_cam.py --data-root "$FM"                     # 5 folds; results.json + maps_fold0.png
+python scripts/train_cam.py --data-root "$FM" --lambda-cam 0      # same without the map loss, for comparison
+```
+
+Two data facts this relies on (see `src/data/colormap.py`, `src/data/resonance.py`): the PNGs are drawn
+with a 254-color palette, which is undone exactly before any intensity math, and every slice was
+stretched to the full palette on export, so each depth row of a side view is normalized against its own
+background. Fix wrong boxes by editing the JSON that `show_resonance_boxes.py` writes and passing it with
+`--boxes`. With equal-width strips, averaging the per-strip losses equals one depth-weighted average over
+the image; the strips matter for `--strip-mode separate` or if strips are later weighted differently.
+
 ## Setup (lab GPU machine E5-EE-VUM-G6)
 
 ```bash

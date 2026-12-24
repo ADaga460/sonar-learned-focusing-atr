@@ -23,6 +23,8 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
+from .colormap import is_palette_image, to_intensity
+
 CLASSES = ("Munition", "Shotput", "Steel_Alu")
 VIEWS = ("at", "ct", "slices", "proj")
 PROJ_CHANNELS = ("max", "mean", "std", "peak_depth", "centroid_depth")
@@ -52,22 +54,30 @@ def find_targets(root: str) -> list[Target]:
 
 
 def _read_gray(path: str, size: int, crop: int = 0) -> np.ndarray:
-    """Read as grayscale, optionally center-crop to crop x crop, then resize to size x size.
+    """Read echo intensity, optionally center-crop to crop x crop, then resize to size x size.
 
     Cropping first matters: the exported PNGs differ in size by class (107x99 vs 108x103),
     so resizing the whole image would let the classifier read the class off the aspect ratio.
     """
-    img = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
-    if img is None:
-        raise OSError(f"could not read image: {path}")
+    img = read_intensity(path)
     if crop:
         h, w = img.shape
         if h < crop or w < crop:
             raise ValueError(f"{path} is {h}x{w}, smaller than crop {crop}")
         top, left = (h - crop) // 2, (w - crop) // 2
         img = img[top:top + crop, left:left + crop]
-    img = cv2.resize(img, (size, size), interpolation=cv2.INTER_AREA)
-    return img.astype(np.float32) / 255.0
+    return cv2.resize(img, (size, size), interpolation=cv2.INTER_AREA)
+
+
+def read_intensity(path: str) -> np.ndarray:
+    """Echo intensity in [0, 1] at the file's own resolution. Palette (color) images are mapped
+    back through the export palette (see colormap.py); true grayscale images are divided by 255."""
+    img = cv2.imread(path, cv2.IMREAD_COLOR)
+    if img is None:
+        raise OSError(f"could not read image: {path}")
+    if is_palette_image(img):
+        return to_intensity(img)
+    return img[..., 0].astype(np.float32) / 255.0
 
 
 def _single_png(folder: str) -> str:

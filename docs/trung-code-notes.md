@@ -60,3 +60,13 @@ Balanced accuracy, mean ± std over folds:
 - Steel_Alu recall is ~100%; nearly all errors are Munition vs. Shotput.
 - Differences between inputs are within one standard deviation; ~23 distinct targets per test fold cannot separate them.
 - Test metrics still count copies of a target separately; scoring each distinct target once is a pending refinement.
+
+## Image export (Dec 24, 2026, from 14 sample PNGs in the "sonar images" deck)
+
+- The PNGs use a 254-color palette (black, navy, slate, gold, white), not grayscale or a standard
+  matplotlib map. All observed colors lie on one smooth curve, so the mapping back to intensity rank is
+  exact (re-coloring reproduces every image pixel for pixel). Saved as `src/data/svss_colormap.npy`.
+- Every image spans the whole palette, so each was stretched to its own range on export: absolute
+  brightness is not comparable between images or between depth slices. Linear vs. dB scaling unknown.
+- The loader now converts through the palette instead of converting color to gray; earlier 2D baseline
+  numbers were computed with the plain gray conversion.
