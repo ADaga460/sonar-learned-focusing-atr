@@ -84,6 +84,9 @@ python scripts/train_cam.py --data-root "$FM"                     # 5 folds; res
 python scripts/train_cam.py --data-root "$FM" --lambda-cam 0      # same without the map loss, for comparison
 ```
 
+No lab access? `scripts/make_synthetic_data.py` writes a synthetic stand-in in the same folder format
+(toy targets, not sonar data) so the whole pipeline can be run and debugged on a laptop.
+
 Two data facts this relies on (see `src/data/colormap.py`, `src/data/resonance.py`): the PNGs are drawn
 with a 254-color palette, which is undone exactly before any intensity math, and every slice was
 stretched to the full palette on export, so each depth row of a side view is normalized against its own

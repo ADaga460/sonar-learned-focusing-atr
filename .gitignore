@@ -29,3 +29,6 @@ venv/
 .idea/
 .DS_Store
 Thumbs.db
+
+# synthetic test data from scripts/make_synthetic_data.py
+synthetic/
