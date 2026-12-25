@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Resonance Box Annotator</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66; --line: #dcdcd6;
+    --accent: #1f6feb; --box: #ff3b30; --sel: #ffb000; --ok: #1a7f37; --warn: #9a6700;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161615; --panel: #1f1f1d; --ink: #ecece8; --muted: #a3a39c; --line: #3a3a36;
+            --accent: #58a6ff; --box: #ff6b61; --sel: #ffc940; --ok: #3fb950; --warn: #d29922; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 system-ui, -apple-system, Segoe UI, sans-serif; background: var(--bg); color: var(--ink); }
+  header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { font-size: 15px; margin: 0 12px 0 0; }
+  label.btn, button { border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 6px; padding: 5px 10px; cursor: pointer; font: inherit; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .45; cursor: default; }
+  input[type=file] { display: none; }
+  main { display: grid; grid-template-columns: 240px 1fr; height: calc(100vh - 54px); }
+  @media (max-width: 720px) { main { grid-template-columns: 1fr; height: auto; } #list { max-height: 30vh; } }
+  #list { overflow: auto; border-right: 1px solid var(--line); background: var(--panel); }
+  #list div { padding: 4px 10px; cursor: pointer; display: flex; justify-content: space-between; gap: 6px; font-size: 12.5px; }
+  #list div.cur { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+  #list .tag { color: var(--muted); }
+  #list .tag.drawn { color: var(--ok); } #list .tag.auto { color: var(--warn); }
+  #stage { display: flex; flex-direction: column; padding: 12px 16px; gap: 8px; min-width: 0; }
+  #bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  #name { font-weight: 600; }
+  #wrap { flex: 1; min-height: 300px; display: flex; align-items: center; justify-content: center; background: #000; border-radius: 6px; overflow: hidden; }
+  canvas { image-rendering: pixelated; cursor: crosshair; touch-action: none; }
+  .muted { color: var(--muted); font-size: 12.5px; }
+  #empty { color: #bbb; text-align: center; padding: 40px; }
+  kbd { border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; font-size: 11.5px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Resonance box annotator</h1>
+  <label class="btn">Load images<input id="imgs" type="file" accept="image/png,image/jpeg" multiple></label>
+  <label class="btn">Load boxes JSON<input id="json" type="file" accept=".json,application/json"></label>
+  <button id="save" class="primary" disabled>Save boxes.json</button>
+  <span class="muted" id="status">Load the patch PNGs (e.g. data/airsas/patches), optionally auto_boxes.json to start from.</span>
+</header>
+<main>
+  <div id="list"></div>
+  <section id="stage">
+    <div id="bar">
+      <button id="prev" disabled>&larr; Prev</button>
+      <button id="next" disabled>Next &rarr;</button>
+      <span id="name"></span>
+      <span class="muted" id="dims"></span>
+      <button id="none" disabled title="Mark this image as having no resonance region">No resonance</button>
+      <button id="del" disabled>Delete selected box</button>
+      <label class="muted">Brightness <input id="gamma" type="range" min="0.3" max="2.5" step="0.05" value="1"></label>
+      <label class="muted"><input id="stretch" type="checkbox"> Stretch to fill</label>
+    </div>
+    <div id="wrap"><div id="empty">No images loaded.</div><canvas id="cv" hidden></canvas></div>
+    <div class="muted">Drag to draw a box around the target and the ringing below it (this replaces a dashed auto suggestion; click the suggestion instead to accept it). Click a box to select it.
+      <kbd>&larr;</kbd>/<kbd>&rarr;</kbd> or <kbd>P</kbd>/<kbd>N</kbd> move between images, <kbd>Del</kbd> deletes the selected box,
+      <kbd>Ctrl</kbd>+<kbd>S</kbd> saves. Boxes are saved as [row0, row1, col0, col1] in image pixels, inclusive.
+      Work is also kept in this browser until you load new boxes.</div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const cv = $("cv"), ctx = cv.getContext("2d");
+let items = [];          // {name, img, w, h}
+let boxes = {};          // name -> [[r0,r1,c0,c1], ...]  (drawn or edited)
+let auto = {};           // name -> boxes from a loaded JSON (not yet confirmed)
+let cur = -1, sel = -1, drag = null, scale = [1, 1];
+const STORE = "resonance-box-annotator";
+
+function loadStore() { try { const s = JSON.parse(localStorage.getItem(STORE) || "{}"); boxes = s.boxes || {}; } catch (e) { boxes = {}; } }
+function saveStore() { try { localStorage.setItem(STORE, JSON.stringify({ boxes })); } catch (e) {} }
+loadStore();
+
+$("imgs").onchange = async e => {
+  const files = [...e.target.files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  items = await Promise.all(files.map(f => new Promise(res => {
+    const img = new Image();
+    img.onload = () => res({ name: f.name.replace(/\.[^.]+$/, ""), img, w: img.naturalWidth, h: img.naturalHeight });
+    img.src = URL.createObjectURL(f);
+  })));
+  cur = items.length ? 0 : -1; sel = -1;
+  $("status").textContent = `${items.length} images loaded.`;
+  refresh();
+};
+
+$("json").onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    const data = JSON.parse(await f.text());
+    const isAuto = /auto/i.test(f.name);
+    if (isAuto) { auto = data; } else { boxes = data; auto = {}; saveStore(); }
+    $("status").textContent = `${Object.keys(data).length} entries loaded from ${f.name}` + (isAuto ? " as suggestions (orange)." : ".");
+    refresh();
+  } catch (err) { $("status").textContent = "Could not read that JSON: " + err.message; }
+};
+
+function current() { return items[cur]; }
+function boxesFor(name) { return boxes[name] !== undefined ? boxes[name] : (auto[name] || []); }
+function isDrawn(name) { return boxes[name] !== undefined; }
+
+function refresh() {
+  const has = items.length > 0;
+  ["prev", "next", "none", "save"].forEach(id => $(id).disabled = !has);
+  $("del").disabled = !(has && sel >= 0);
+  $("list").innerHTML = "";
+  items.forEach((it, i) => {
+    const d = document.createElement("div");
+    const b = boxesFor(it.name), drawn = isDrawn(it.name);
+    d.className = i === cur ? "cur" : "";
+    const tag = drawn ? (b.length ? `${b.length} box` : "none") : (b.length ? "auto" : "");
+    d.innerHTML = `<span>${it.name}</span><span class="tag ${drawn ? "drawn" : (b.length ? "auto" : "")}">${tag}</span>`;
+    d.onclick = () => { cur = i; sel = -1; refresh(); };
+    $("list").appendChild(d);
+  });
+  const cd = $("list").querySelector(".cur"); if (cd) cd.scrollIntoView({ block: "nearest" });
+  draw();
+}
+
+function fit() {
+  const it = current(), wrap = $("wrap");
+  const W = wrap.clientWidth - 16, H = wrap.clientHeight - 16;
+  if ($("stretch").checked) { scale = [W / it.w, H / it.h]; }
+  else { const s = Math.max(1, Math.min(W / it.w, H / it.h)); scale = [s, s]; }
+  cv.width = Math.round(it.w * scale[0]); cv.height = Math.round(it.h * scale[1]);
+}
+
+function draw() {
+  const it = current();
+  $("empty").hidden = !!it; cv.hidden = !it;
+  if (!it) { $("name").textContent = ""; $("dims").textContent = ""; return; }
+  fit();
+  $("name").textContent = it.name;
+  $("dims").textContent = `${it.w}\u00d7${it.h} px` + (isDrawn(it.name) ? "" : (auto[it.name] && auto[it.name].length ? " \u00b7 auto suggestion" : ""));
+  ctx.imageSmoothingEnabled = false;
+  ctx.filter = "none";
+  ctx.drawImage(it.img, 0, 0, cv.width, cv.height);
+  const g = parseFloat($("gamma").value);
+  if (Math.abs(g - 1) > 0.01) {          // brightness via gamma on the drawn pixels
+    const d = ctx.getImageData(0, 0, cv.width, cv.height), p = d.data, lut = new Uint8ClampedArray(256);
+    for (let v = 0; v < 256; v++) lut[v] = 255 * Math.pow(v / 255, 1 / g);
+    for (let i = 0; i < p.length; i += 4) { p[i] = lut[p[i]]; p[i + 1] = lut[p[i + 1]]; p[i + 2] = lut[p[i + 2]]; }
+    ctx.putImageData(d, 0, 0);
+  }
+  const drawn = isDrawn(it.name);
+  boxesFor(it.name).forEach((b, i) => {
+    const [r0, r1, c0, c1] = b;
+    ctx.lineWidth = i === sel ? 3 : 2;
+    ctx.strokeStyle = i === sel ? css("--sel") : (drawn ? css("--box") : css("--warn"));
+    ctx.setLineDash(drawn ? [] : [6, 4]);
+    ctx.strokeRect(c0 * scale[0], r0 * scale[1], (c1 - c0 + 1) * scale[0], (r1 - r0 + 1) * scale[1]);
+  });
+  ctx.setLineDash([]);
+  if (drag && drag.moved) {
+    ctx.strokeStyle = css("--sel"); ctx.lineWidth = 2;
+    ctx.strokeRect(Math.min(drag.x0, drag.x1), Math.min(drag.y0, drag.y1), Math.abs(drag.x1 - drag.x0), Math.abs(drag.y1 - drag.y0));
+  }
+}
+function css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+
+function pos(e) { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
+function toPix(x, y) { const it = current(); return [Math.max(0, Math.min(it.h - 1, Math.floor(y / scale[1]))), Math.max(0, Math.min(it.w - 1, Math.floor(x / scale[0])))]; }
+
+cv.onpointerdown = e => { const [x, y] = pos(e); drag = { x0: x, y0: y, x1: x, y1: y, moved: false }; cv.setPointerCapture(e.pointerId); };
+cv.onpointermove = e => { if (!drag) return; const [x, y] = pos(e); drag.x1 = x; drag.y1 = y; drag.moved = Math.hypot(x - drag.x0, y - drag.y0) > 4; draw(); };
+cv.onpointerup = e => {
+  if (!drag) return;
+  const it = current(), [x, y] = pos(e);
+  if (drag.moved) {
+    const [ra, ca] = toPix(drag.x0, drag.y0), [rb, cb] = toPix(x, y);
+    const list = isDrawn(it.name) ? boxes[it.name].map(b => b.slice()) : [];   // drawing replaces an unconfirmed suggestion
+    list.push([Math.min(ra, rb), Math.max(ra, rb), Math.min(ca, cb), Math.max(ca, cb)]);
+    boxes[it.name] = list; sel = list.length - 1; saveStore();
+  } else {                                   // click: select the box under the pointer, if any
+    const [r, c] = toPix(x, y);
+    sel = boxesFor(it.name).findIndex(([r0, r1, c0, c1]) => r >= r0 && r <= r1 && c >= c0 && c <= c1);
+    if (sel >= 0 && !isDrawn(it.name)) { boxes[it.name] = boxesFor(it.name).map(b => b.slice()); saveStore(); }  // accept the suggestion
+  }
+  drag = null; refresh();
+};
+
+function move(d) { if (!items.length) return; cur = (cur + d + items.length) % items.length; sel = -1; refresh(); }
+$("prev").onclick = () => move(-1);
+$("next").onclick = () => move(1);
+$("none").onclick = () => { const it = current(); boxes[it.name] = []; sel = -1; saveStore(); refresh(); };
+function delSel() { const it = current(); if (sel < 0) return; const list = boxesFor(it.name).map(b => b.slice()); list.splice(sel, 1); boxes[it.name] = list; sel = -1; saveStore(); refresh(); }
+$("del").onclick = delSel;
+$("gamma").oninput = draw;
+$("stretch").onchange = draw;
+window.onresize = draw;
+
+$("save").onclick = () => {
+  const out = {};
+  items.forEach(it => { if (isDrawn(it.name)) out[it.name] = boxes[it.name]; });
+  Object.keys(boxes).forEach(k => { if (!(k in out)) out[k] = boxes[k]; });
+  const blob = new Blob([JSON.stringify(out, null, 1)], { type: "application/json" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "boxes.json"; a.click();
+  const n = items.filter(it => isDrawn(it.name)).length;
+  $("status").textContent = `Saved boxes.json with ${Object.keys(out).length} entries (${n} of ${items.length} loaded images marked).`;
+};
+
+document.onkeydown = e => {
+  if (e.target.tagName === "INPUT" && e.target.type !== "range" && e.target.type !== "checkbox") return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); $("save").click(); return; }
+  if (e.key === "ArrowRight" || e.key === "n") move(1);
+  else if (e.key === "ArrowLeft" || e.key === "p") move(-1);
+  else if (e.key === "Delete" || e.key === "Backspace") delSel();
+};
+</script>
+</body>
+</html>

@@ -19,6 +19,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.patches as patches  # noqa: E402
 import matplotlib.pyplot as plt  # noqa: E402
+import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -37,6 +38,8 @@ def main():
     p.add_argument("--box-m", type=float, default=0.5)
     p.add_argument("--out", default="experiments/resonance_boxes.png")
     p.add_argument("--json", default="experiments/auto_boxes.json")
+    p.add_argument("--export-dir", default=None,
+                   help="also write every side view as a PNG here (for tools/box_annotator.html), named by target ID")
     args = p.parse_args()
 
     targets = find_first_model_targets(args.data_root, args.n_nonresonant)
@@ -48,6 +51,9 @@ def main():
         v = side_view(load_stack(t.folder), args.side, args.reduce)
         b = auto_resonance_boxes(v, args.side, k=args.box_k, m=args.box_m)
         boxes[t.tid] = b if t.label == 1 else []
+        if args.export_dir:
+            os.makedirs(args.export_dir, exist_ok=True)
+            cv2.imwrite(os.path.join(args.export_dir, f"{t.tid}.png"), to_palette(v))
         if t.label == 1:
             stats.append([(x[1] - x[0] + 1, x[3] - x[2] + 1) for x in b])
         if i in pick[t.label]:

@@ -31,6 +31,8 @@ Evaluation: accuracy, balanced accuracy, per-class recall and confusion matrix, 
 ```
 src/models/   network components (encoder, ATR head, decoder, focusing layer)
 src/data/     dataset loading and splits
+src/training/ shared cross-validation loop for the activation-map classifiers
+tools/        box_annotator.html: draw resonance boxes by hand (open in a browser, works offline)
 scripts/      entry points (prepare data, train, evaluate)
 configs/      experiment settings
 docs/         notes (prior code review, references)
@@ -90,9 +92,46 @@ No lab access? `scripts/make_synthetic_data.py` writes a synthetic stand-in in t
 Two data facts this relies on (see `src/data/colormap.py`, `src/data/resonance.py`): the PNGs are drawn
 with a 254-color palette, which is undone exactly before any intensity math, and every slice was
 stretched to the full palette on export, so each depth row of a side view is normalized against its own
-background. Fix wrong boxes by editing the JSON that `show_resonance_boxes.py` writes and passing it with
-`--boxes`. With equal-width strips, averaging the per-strip losses equals one depth-weighted average over
+background. With equal-width strips, averaging the per-strip losses equals one depth-weighted average over
 the image; the strips matter for `--strip-mode separate` or if strips are later weighted differently.
+
+## Drawing boxes by hand
+
+`tools/box_annotator.html` is a single page that runs offline in any browser. Load a folder of PNGs
+and, optionally, a JSON of auto boxes as dashed suggestions. Then drag to draw a box (this replaces the
+suggestion), click a suggestion to accept it, or mark "No resonance". Save `boxes.json` and pass it
+with `--boxes`. Boxes are `[row0, row1, col0, col1]` in PNG pixels, inclusive, keyed by file name
+without the extension. Images without a drawn box fall back to auto boxes.
+
+```bash
+python scripts/show_resonance_boxes.py --data-root "$FM" --export-dir data/first_model_views   # First Model side views
+python scripts/train_airsas.py --export-patches data/airsas/patches                            # AirSAS patches
+# draw in tools/box_annotator.html, save boxes.json next to the PNGs, then:
+python scripts/train_cam.py --data-root "$FM" --boxes data/first_model_views/boxes.json
+python scripts/train_airsas.py --boxes data/airsas/patches/boxes.json
+```
+
+## AirSAS: solid vs. hollow spheres
+
+`scripts/get_airsas.py` downloads single scenes of the public AirSAS linear-scan set (Blanford et al.,
+CC BY; see `data/README.md`). `src/data/airsas.py` cuts each scene's delay-and-sum image into seven
+128x96 patches, one per target, in dB relative to the patch peak. Range increases downward, so the
+late-time ringing sits below each target, as in the First Model side views. `scripts/train_airsas.py`
+trains the same activation-map classifier on solid (t1, label 0) vs. hollow (t2, label 1) spheres.
+Folds hold out whole target positions (`--group-by position`), since the same physical slot appears in
+every scene; `--group-by scene` holds out whole scenes instead. These are unfocused images only. The
+focused (range-hybrid) images have to be formed from the raw echoes stored in the same files; that step is
+not written yet.
+
+```bash
+python scripts/get_airsas.py --prefix t1e1 t2e1 --count 10     # ~3.5 GB; more scenes = more patches
+python scripts/train_airsas.py --dry-run
+python scripts/train_airsas.py                                 # 5 folds over positions
+python scripts/train_airsas.py --lambda-cam 0                  # classifier only, for comparison
+```
+
+Caveat: solid spheres also ring in these images (less than hollow ones), so "solid = no resonance" is an
+assumption that the box labels encode, not a fact about the data. Ask ARL (Daniel Park) before relying on it.
 
 ## Setup (lab GPU machine E5-EE-VUM-G6)
 
