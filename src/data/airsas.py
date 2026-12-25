@@ -35,7 +35,7 @@ class Patch:
 
 
 def scene_files(root: str, targets=("t1", "t2"), backgrounds=("e1",)) -> list[str]:
-    files = sorted(glob.glob(os.path.join(root, "*.h5")))
+    files = sorted(glob.glob(os.path.join(root, "**", "*.h5"), recursive=True))
     keep = []
     for f in files:
         m = re.match(r"(t\d)(e\d)_\d+\.h5$", os.path.basename(f))
