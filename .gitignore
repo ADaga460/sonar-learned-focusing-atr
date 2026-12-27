@@ -32,3 +32,4 @@ Thumbs.db
 
 # synthetic test data from scripts/make_synthetic_data.py
 synthetic/
+!src/data/svss_colormap.npy
