@@ -146,22 +146,35 @@ def run_cross_validation(x, m, y, groups, names, args, out, flip="whole", labels
     t0 = time.time()
     os.makedirs(out, exist_ok=True)
     skf = StratifiedGroupKFold(args.folds, shuffle=True, random_state=args.seed)
+    only = getattr(args, "fold", None)
     folds = []
     for k, (tr, te) in enumerate(skf.split(np.zeros(len(y)), y, groups)):
+        path = os.path.join(out, f"fold{k}.json")
+        if only is not None and k != only:          # one fold per call; pick up the others from disk
+            if os.path.exists(path):
+                with open(path) as f:
+                    folds.append(json.load(f))
+            continue
         res, hist, (te_idx, tp, tc) = run_fold(k, tr, te, (x, m, y), groups, args, device, flip, labels)
         folds.append(res)
+        with open(path, "w") as f:
+            json.dump(res, f, indent=1)
         with open(os.path.join(out, f"history_fold{k}.json"), "w") as f:
             json.dump(hist, f, indent=1)
         if k == 0:
             save_figure(out, names, (x, m, y), te_idx, tp, tc, labels, caption)
         print(f"fold {k}: bal_acc {res['balanced_accuracy']:.3f}  map pointing {res['map_pointing']:.2f}  "
               f"map IoU {res['map_iou']:.2f}  (best epoch {res['best_epoch']})  [{time.time() - t0:.0f}s]")
+    if len(folds) < args.folds:
+        print(f"{len(folds)}/{args.folds} folds done in {out}; run the rest with --fold, the summary is written after the last")
+        return None
 
     ms = lambda key: (float(np.nanmean([f[key] for f in folds])), float(np.nanstd([f[key] for f in folds])))  # noqa: E731
     summary = {"args": vars(args), "n_targets": len(y), "n_groups": int(len(np.unique(groups))),
                "balanced_accuracy": ms("balanced_accuracy"), "accuracy": ms("accuracy"),
                "map_pointing": ms("map_pointing"), "map_iou": ms("map_iou"),
                "confusion_matrix_total": np.sum([f["confusion_matrix"] for f in folds], axis=0).tolist(), "folds": folds}
+    summary["args"].pop("fold", None)
     with open(os.path.join(out, "results.json"), "w") as f:
         json.dump(summary, f, indent=1)
     print("\n=== summary (mean ± std over folds) ===")

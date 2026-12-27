@@ -56,6 +56,7 @@ def parse_args():
     p.add_argument("--epochs", type=int, default=40)
     p.add_argument("--batch-size", type=int, default=16)
     p.add_argument("--lr", type=float, default=3e-4)
+    p.add_argument("--fold", type=int, default=None, help="run only this fold (0-based); results are combined once all folds exist")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--dup-threshold", type=float, default=0.99)
     p.add_argument("--out", default="experiments")
