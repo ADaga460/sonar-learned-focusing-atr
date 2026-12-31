@@ -77,7 +77,8 @@ hand) becomes the ground-truth map; non-resonant targets get an empty map. A Res
 class and a class activation map; loss = cross-entropy + lambda x resonance loss. The resonance loss is a
 weighted overlap loss between the map and the box: per-pixel BCE against the box mask, weighted by a map
 built from box position and depth (box pixels count more because they are rare, and each row's weight rises
-from 0.5 at the top to 1 at the bottom).
+from 0.5 at the top to 1 at the bottom). The box is blurred vertically in the weight map (`--weight-sigma`,
+default 8 rows), so the weight fades in and out down each column instead of jumping at the box edges.
 See `resonance_weights` and `resonance_loss` in `src/models/cam_net.py`.
 
 ```bash

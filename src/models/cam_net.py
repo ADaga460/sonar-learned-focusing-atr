@@ -61,24 +61,33 @@ def run_strips(model: CAMNet, x: torch.Tensor, n_strips: int, mode: str = "whole
     return logits, cam
 
 
-def resonance_weights(box_mask: torch.Tensor, depth_alpha: float = 0.5) -> torch.Tensor:
+def resonance_weights(box_mask: torch.Tensor, depth_alpha: float = 0.5, sigma: float = 8.0) -> torch.Tensor:
     """Weight map (B x H x W) for the resonance loss, set by box position and depth.
 
     depth:  each row weighs 1 - depth_alpha at the top, rising linearly to 1 at the bottom (the tail is below the target)
-    box:    pixels inside the box are multiplied by (background pixels / box pixels), at most 20, since they are rare
+    box:    pixels in the box are multiplied by (background pixels / box pixels), at most 20, since they are rare;
+            the box is blurred vertically (Gaussian, `sigma` rows) so the weight fades in and out smoothly down
+            the column instead of jumping at the box's top and bottom edges. sigma = 0 keeps hard edges.
     """
     h = box_mask.shape[1]
     depth = (1 - depth_alpha) + depth_alpha * torch.linspace(0, 1, h, device=box_mask.device)       # H
     n_box = box_mask.sum()
     box_w = ((box_mask.numel() - n_box) / n_box).clamp(max=20.0) if n_box > 0 else box_mask.new_tensor(1.0)
-    return depth[None, :, None] * torch.where(box_mask > 0, box_w, torch.ones_like(box_mask))
+    soft = box_mask
+    if sigma > 0:
+        r = int(3 * sigma)
+        t = torch.arange(-r, r + 1, device=box_mask.device, dtype=box_mask.dtype)
+        k = torch.exp(-0.5 * (t / sigma) ** 2)
+        k = (k / k.sum()).view(1, 1, -1, 1)                       # normalized blur: weight fades across each edge
+        soft = F.conv2d(box_mask[:, None], k, padding=(r, 0))[:, 0]
+    return depth[None, :, None] * (1 + (box_w - 1) * soft)
 
 
-def resonance_loss(cam_logit: torch.Tensor, box_mask: torch.Tensor, depth_alpha: float = 0.5) -> torch.Tensor:
+def resonance_loss(cam_logit: torch.Tensor, box_mask: torch.Tensor, depth_alpha: float = 0.5, sigma: float = 8.0) -> torch.Tensor:
     """Weighted overlap loss between the predicted resonance map and the box: per-pixel binary cross-entropy
     between sigmoid(map) and the mask, weighted by resonance_weights, averaged. Non-resonant images have an
     empty mask, so the loss pushes their map dark everywhere."""
     bce = F.binary_cross_entropy_with_logits(cam_logit, box_mask, reduction="none")
-    w = resonance_weights(box_mask, depth_alpha)
+    w = resonance_weights(box_mask, depth_alpha, sigma)
     depth_sum = w.new_tensor(1 - depth_alpha / 2) * cam_logit.shape[1]                         # sum of the depth weights
     return (w * bce).sum() / (depth_sum * bce.shape[0] * bce.shape[2])

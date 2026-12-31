@@ -207,7 +207,7 @@ def main():
     wmap = resonance_weights(torch.tensor(m[k])[None], 0.5)[0].numpy()
     img_ax(0.605, 0.08, 1.0, wmap, cmap="cividis", title="weight map\n(box \u00d7 depth)",
            norm=LogNorm(vmin=0.5, vmax=wmap.max()))
-    ov.text(0.647, 0.058, f"box \u00d7{wmap.max() / 1:.0f}, rows 0.5 \u2192 1 with depth", fontsize=7.5, ha="center", color="#555")
+    ov.text(0.647, 0.058, "box weight fades vertically; rows 0.5 \u2192 1 with depth", fontsize=7.5, ha="center", color="#555")
     arrow((0.70, 0.14), (0.775, 0.14))
     box(0.86, 0.14, 0.15, 0.07, "Resonance loss\nweighted overlap\nwith the box", fc=LOSS, fs=9)
 

@@ -52,7 +52,7 @@ def evaluate(model, loader, args, device):
     for x, m, y in loader:
         x, m, y = x.to(device), m.to(device), y.to(device)
         logits, cam = run_strips(model, x, args.strips, args.strip_mode)
-        loss += (F.cross_entropy(logits, y, reduction="sum") + args.lambda_cam * len(y) * resonance_loss(cam, m, args.depth_alpha)).item()
+        loss += (F.cross_entropy(logits, y, reduction="sum") + args.lambda_cam * len(y) * resonance_loss(cam, m, args.depth_alpha, getattr(args, "weight_sigma", 8.0))).item()
         ys.append(y.cpu().numpy()); ps.append(logits.argmax(1).cpu().numpy())
         cams.append(torch.sigmoid(cam).cpu().numpy()); ms.append(m.cpu().numpy())
     return np.concatenate(ys), np.concatenate(ps), np.concatenate(cams), np.concatenate(ms), loss / max(1, sum(len(a) for a in ys))
@@ -92,7 +92,7 @@ def run_fold(k, tr, te, data, groups, args, device, flip="whole", labels=("negat
         for xb, mb, yb in fit_dl:
             xb, mb, yb = xb.to(device), mb.to(device), yb.to(device)
             logits, cam = run_strips(model, xb, args.strips, args.strip_mode)
-            ce, cl = F.cross_entropy(logits, yb), resonance_loss(cam, mb, args.depth_alpha)
+            ce, cl = F.cross_entropy(logits, yb), resonance_loss(cam, mb, args.depth_alpha, getattr(args, "weight_sigma", 8.0))
             loss = ce + args.lambda_cam * cl
             opt.zero_grad(); loss.backward(); opt.step()
             tot += len(yb); ce_sum += ce.item() * len(yb); cam_sum += cl.item() * len(yb)

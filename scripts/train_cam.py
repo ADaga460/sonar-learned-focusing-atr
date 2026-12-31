@@ -48,6 +48,7 @@ def parse_args():
     p.add_argument("--strip-mode", default="whole", choices=["whole", "separate"])
     p.add_argument("--lambda-cam", type=float, default=1.0, help="weight of the resonance loss; 0 = classifier only")
     p.add_argument("--depth-alpha", type=float, default=0.5, help="row weight runs from 1-alpha (top) to 1 (bottom)")
+    p.add_argument("--weight-sigma", type=float, default=8.0, help="vertical blur (rows) of the box in the weight map; 0 = hard edges")
     p.add_argument("--size", type=int, default=128)
     p.add_argument("--cam-stride", type=int, default=8, choices=[8, 16], help="8: 16x16 map for a 128 input, 16: 8x8 (faster)")
     p.add_argument("--no-pretrained", action="store_true")
