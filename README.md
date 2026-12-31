@@ -74,9 +74,11 @@ IDs 1-245 non-resonant and 246-475 resonant (slices only). Each target becomes a
 its 20 depth slices (depth runs down; `--side both` puts the two horizontal directions side by side).
 A box around the resonance region (target plus the ringing below it, found automatically or drawn by
 hand) becomes the ground-truth map; non-resonant targets get an empty map. A ResNet-18 predicts the
-class and a class activation map; loss = cross-entropy + lambda x map loss, where the map loss is a
-depth-weighted, rarity-balanced BCE computed per vertical strip (`--strips 8`) and averaged.
-`--strip-mode separate` runs each strip through the network on its own instead of cutting one map.
+class and a class activation map; loss = cross-entropy + lambda x resonance loss. The resonance loss is a
+weighted overlap loss between the map and the box: per-pixel BCE against the box mask, weighted by a map
+built from box position and depth (box pixels count more because they are rare, and each row's weight rises
+from 0.5 at the top to 1 at the bottom).
+See `resonance_weights` and `resonance_loss` in `src/models/cam_net.py`.
 
 ```bash
 FM="$HOME/Dataset/Second Stage/First Model"
@@ -92,8 +94,7 @@ No lab access? `scripts/make_synthetic_data.py` writes a synthetic stand-in in t
 Two data facts this relies on (see `src/data/colormap.py`, `src/data/resonance.py`): the PNGs are drawn
 with a 254-color palette, which is undone exactly before any intensity math, and every slice was
 stretched to the full palette on export, so each depth row of a side view is normalized against its own
-background. With equal-width strips, averaging the per-strip losses equals one depth-weighted average over
-the image; the strips matter for `--strip-mode separate` or if strips are later weighted differently.
+background.
 
 ## Drawing boxes by hand
 

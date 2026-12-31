@@ -9,7 +9,7 @@ in tools/box_annotator.html (--boxes) or, failing that, automatic boxes; the neg
     python scripts/train_airsas.py --dry-run                     # counts
     python scripts/train_airsas.py --export-patches data/airsas/patches   # PNGs for the drawing tool
     python scripts/train_airsas.py --boxes data/airsas/patches/boxes.json
-    python scripts/train_airsas.py --lambda-cam 0                # classifier only, no map loss
+    python scripts/train_airsas.py --lambda-cam 0                # classifier only, no resonance loss
 """
 
 from __future__ import annotations
@@ -41,9 +41,9 @@ def parse_args():
     p.add_argument("--boxes", default=None, help="boxes.json from tools/box_annotator.html")
     p.add_argument("--no-auto-boxes", action="store_true", help="positives without a drawn box get an empty map")
     p.add_argument("--export-patches", default=None, help="write patch PNGs + index.json to this folder and stop")
-    p.add_argument("--strips", type=int, default=8)
+    p.add_argument("--strips", type=int, default=8, help="strip count, used only with --strip-mode separate")
     p.add_argument("--strip-mode", default="whole", choices=["whole", "separate"])
-    p.add_argument("--lambda-cam", type=float, default=1.0)
+    p.add_argument("--lambda-cam", type=float, default=1.0, help="weight of the resonance loss; 0 = classifier only")
     p.add_argument("--depth-alpha", type=float, default=0.5)
     p.add_argument("--cam-stride", type=int, default=8, choices=[8, 16])
     p.add_argument("--no-pretrained", action="store_true")

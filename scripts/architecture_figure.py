@@ -2,7 +2,7 @@
 
 Step 1 shows an actual delay-and-sum scene, the seven target patches cut from it, and a box mask.
 Step 2 shows CAMNet on a held-out patch: its real feature maps, class activation map, class
-probabilities, and the upsampled map against the box used by the strip loss.
+probabilities, and the upsampled map against the box, and the weight map of the resonance loss.
 
 The model is trained here on target positions 0-5 of every scene found and the figure shows a patch
 from position 6, which it never saw. The checkpoint is cached, so later runs only redraw.
@@ -23,13 +23,14 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
 import torch.nn.functional as F  # noqa: E402
+from matplotlib.colors import LogNorm  # noqa: E402
 from matplotlib.patches import FancyArrowPatch, FancyBboxPatch, Polygon, Rectangle  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from src.data.airsas import NOMINAL, cut_patches, load_image, scene_files, to_unit  # noqa: E402
 from src.data.resonance import auto_resonance_box, box_to_mask  # noqa: E402
-from src.models.cam_net import CAMNet, run_strips, strip_cam_loss  # noqa: E402
+from src.models.cam_net import CAMNet, resonance_loss, resonance_weights, run_strips  # noqa: E402
 
 EDGE, TRAP, LOSS, TXT, BOX = "#9aa3b5", "#d5dae3", "#f6d3c4", "#222222", "#00c8e0"
 W, H = 12.0, 9.2  # figure inches
@@ -39,7 +40,7 @@ def train(x, m, y, epochs, seed=0):
     torch.manual_seed(seed); np.random.seed(seed)
     model = CAMNet(1, 2, True, 8)
     opt = torch.optim.AdamW(model.parameters(), lr=3e-4, weight_decay=1e-4)
-    X, M, Y = torch.tensor(x)[:, None], torch.tensor(m), torch.tensor(y)
+    X, M, Y = torch.tensor((x - 0.5) / 0.25)[:, None], torch.tensor(m), torch.tensor(y)
     for ep in range(epochs):
         model.train()
         perm = torch.randperm(len(Y))
@@ -49,7 +50,7 @@ def train(x, m, y, epochs, seed=0):
             if np.random.rand() < 0.5:
                 xb, mb = xb.flip(-1), mb.flip(-1)
             logits, cam = run_strips(model, xb, 8, "whole")
-            loss = F.cross_entropy(logits, Y[b]) + strip_cam_loss(cam, mb, 8, 0.5)
+            loss = F.cross_entropy(logits, Y[b]) + resonance_loss(cam, mb, 0.5)
             opt.zero_grad(); loss.backward(); opt.step()
         print(f"epoch {ep + 1}/{epochs}  loss {loss.item():.3f}", flush=True)
     return model.eval()
@@ -99,13 +100,13 @@ def main():
     solid_k = idx[[q.name for q in patches if q.target == "t1" and q.position == 6][0]]
 
     with torch.no_grad():
-        xt = torch.tensor(x[k])[None, None]
+        xt = torch.tensor((x[k] - 0.5) / 0.25)[None, None]
         feats = model.features(xt)[0]                                  # 512 x h x w
         logits, cams = model(xt)
         prob = torch.softmax(logits, 1)[0].numpy()
         cam_coarse = cams[0, 1].numpy()
         cam_up = torch.sigmoid(F.interpolate(cams[:, 1:2], size=x[k].shape, mode="bilinear", align_corners=False))[0, 0].numpy()
-        ps = torch.softmax(model(torch.tensor(x[solid_k])[None, None])[0], 1)[0].numpy()
+        ps = torch.softmax(model(torch.tensor((x[solid_k] - 0.5) / 0.25)[None, None])[0], 1)[0].numpy()
     wdiff = (model.fc.weight[1] - model.fc.weight[0]).detach().numpy()
     top_ch = np.argsort(-wdiff * feats.mean((1, 2)).numpy())[:3]
 
@@ -196,25 +197,22 @@ def main():
     arrow((0.748, 0.50), (0.778, 0.50))
     box(0.86, 0.50, 0.15, 0.06, "Cross-entropy\nvs. class label", fc=LOSS)
 
-    # lower branch: map loss
+    # lower branch: resonance loss
     arrow((0.455, cy - 0.06), (0.50, 0.18), rad=0.2)
     ov.text(0.47, 0.20, "upsample", fontsize=8, color=TXT, ha="right")
     a, h = img_ax(0.51, 0.08, 1.0, x[k], title="map vs. box")
     a.imshow(cam_up, cmap="magma", alpha=0.55, vmin=0, vmax=1)
     for r0, r1, c0, c1 in boxes[k]:
         a.add_patch(Rectangle((c0 - .5, r0 - .5), c1 - c0 + 1, r1 - r0 + 1, fill=False, ec=BOX, lw=1.5))
-    for s in range(1, 8):
-        a.axvline(s * 12 - 0.5, color="white", lw=0.5, alpha=0.6)
-    dw = fig.add_axes([0.612, 0.08, 0.012, h])
-    ov.text(0.552, 0.058, "8 vertical strips", fontsize=8, ha="center", color=TXT)
-    dw.imshow(np.linspace(0.5, 1, 128)[:, None], cmap="Greys", aspect="auto", vmin=0, vmax=1)
-    dw.set_xticks([]); dw.set_yticks([0, 127], ["0.5", "1"], fontsize=7); dw.yaxis.tick_right()
-    dw.set_title("depth\nweight", fontsize=7.5, pad=2)
-    arrow((0.65, 0.14), (0.775, 0.14))
-    box(0.86, 0.14, 0.15, 0.07, "Strip map loss\ndepth-weighted BCE\nper strip, averaged", fc=LOSS, fs=9)
+    wmap = resonance_weights(torch.tensor(m[k])[None], 0.5)[0].numpy()
+    img_ax(0.605, 0.08, 1.0, wmap, cmap="cividis", title="weight map\n(box \u00d7 depth)",
+           norm=LogNorm(vmin=0.5, vmax=wmap.max()))
+    ov.text(0.647, 0.058, f"box \u00d7{wmap.max() / 1:.0f}, rows 0.5 \u2192 1 with depth", fontsize=7.5, ha="center", color="#555")
+    arrow((0.70, 0.14), (0.775, 0.14))
+    box(0.86, 0.14, 0.15, 0.07, "Resonance loss\nweighted overlap\nwith the box", fc=LOSS, fs=9)
 
     arrow((0.86, 0.468), (0.86, 0.36)); arrow((0.86, 0.177), (0.86, 0.29))
-    box(0.86, 0.325, 0.15, 0.055, "Total loss\nCE + \u03bb \u00b7 map loss", fc=LOSS)
+    box(0.86, 0.325, 0.15, 0.055, "Total loss\nCE + \u03bb \u00b7 resonance loss", fc=LOSS)
     ov.text(0.975, 0.022, f"Model trained on positions 0\u20135 of {len(files)} scenes; position 6 never seen. "
             f"Solid p6 in the same run: P(hollow) = {ps[1]:.2f}.", fontsize=7.5, color="#555", ha="right")
 

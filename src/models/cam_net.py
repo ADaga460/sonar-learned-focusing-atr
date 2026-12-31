@@ -61,26 +61,24 @@ def run_strips(model: CAMNet, x: torch.Tensor, n_strips: int, mode: str = "whole
     return logits, cam
 
 
-def depth_weights(height: int, alpha: float, device=None) -> torch.Tensor:
-    """Row weights growing with depth: 1 - alpha at the top row up to 1 at the bottom. alpha = 0 is uniform."""
-    return (1 - alpha) + alpha * torch.linspace(0, 1, height, device=device)
+def resonance_weights(box_mask: torch.Tensor, depth_alpha: float = 0.5) -> torch.Tensor:
+    """Weight map (B x H x W) for the resonance loss, set by box position and depth.
 
-
-def strip_cam_loss(cam_logit: torch.Tensor, target: torch.Tensor, n_strips: int, alpha: float) -> torch.Tensor:
-    """Per-strip, depth-weighted BCE between the predicted map (sigmoid of the CAM) and the box map,
-    with box pixels up-weighted by their rarity in the batch (capped at 20x).
-
-    For every image and every vertical strip: rows are weighted by depth, the weighted mean BCE over the
-    strip is taken; strips are averaged per image, images over the batch. Non-resonant images have an
-    all-zero target, which teaches the map to stay dark on them.
+    depth:  each row weighs 1 - depth_alpha at the top, rising linearly to 1 at the bottom (the tail is below the target)
+    box:    pixels inside the box are multiplied by (background pixels / box pixels), at most 20, since they are rare
     """
-    b, hgt, wid = cam_logit.shape
-    sw = wid // n_strips
-    # resonance pixels are rare (small boxes, and none on non-resonant images): weight them by how rare
-    pos = target.sum()
-    pos_weight = ((target.numel() - pos) / pos).clamp(max=20.0) if pos > 0 else torch.tensor(1.0, device=target.device)
-    bce = F.binary_cross_entropy_with_logits(cam_logit, target, reduction="none", pos_weight=pos_weight)[..., : sw * n_strips]
-    w = depth_weights(hgt, alpha, cam_logit.device)[None, :, None, None]
-    bce = bce.reshape(b, hgt, n_strips, sw)
-    per_strip = (bce * w).sum((1, 3)) / (w.sum() * sw)          # B x n_strips
-    return per_strip.mean()
+    h = box_mask.shape[1]
+    depth = (1 - depth_alpha) + depth_alpha * torch.linspace(0, 1, h, device=box_mask.device)       # H
+    n_box = box_mask.sum()
+    box_w = ((box_mask.numel() - n_box) / n_box).clamp(max=20.0) if n_box > 0 else box_mask.new_tensor(1.0)
+    return depth[None, :, None] * torch.where(box_mask > 0, box_w, torch.ones_like(box_mask))
+
+
+def resonance_loss(cam_logit: torch.Tensor, box_mask: torch.Tensor, depth_alpha: float = 0.5) -> torch.Tensor:
+    """Weighted overlap loss between the predicted resonance map and the box: per-pixel binary cross-entropy
+    between sigmoid(map) and the mask, weighted by resonance_weights, averaged. Non-resonant images have an
+    empty mask, so the loss pushes their map dark everywhere."""
+    bce = F.binary_cross_entropy_with_logits(cam_logit, box_mask, reduction="none")
+    w = resonance_weights(box_mask, depth_alpha)
+    depth_sum = w.new_tensor(1 - depth_alpha / 2) * cam_logit.shape[1]                         # sum of the depth weights
+    return (w * bce).sum() / (depth_sum * bce.shape[0] * bce.shape[2])
